@@ -10,11 +10,17 @@ function getSessionSecret(): string {
   if (secret && secret.length >= 16) {
     return secret;
   }
+  if (process.env.GAS_WEBAPP_URL) {
+    return crypto
+      .createHash("sha256")
+      .update(`aij-parent:${process.env.GAS_WEBAPP_URL}`)
+      .digest("hex");
+  }
   if (process.env.NODE_ENV !== "production") {
     return "dev-local-preview-secret-smpit-amal-insani-jepara";
   }
   throw new Error(
-    "PARENT_SESSION_SECRET belum dikonfigurasi (minimal 16 karakter)."
+    "PARENT_SESSION_SECRET atau GAS_WEBAPP_URL belum dikonfigurasi di Vercel."
   );
 }
 

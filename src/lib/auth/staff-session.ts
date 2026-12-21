@@ -15,11 +15,17 @@ function getSecret(): string {
   const secret =
     process.env.SESSION_SECRET || process.env.PARENT_SESSION_SECRET;
   if (secret && secret.length >= 16) return secret;
+  if (process.env.GAS_WEBAPP_URL) {
+    return crypto
+      .createHash("sha256")
+      .update(`aij-staff:${process.env.GAS_WEBAPP_URL}`)
+      .digest("hex");
+  }
   if (process.env.NODE_ENV !== "production") {
     return "dev-local-preview-secret-smpit-amal-insani-jepara";
   }
   throw new Error(
-    "PARENT_SESSION_SECRET belum dikonfigurasi di Vercel Environment Variables (minimal 16 karakter)."
+    "PARENT_SESSION_SECRET atau GAS_WEBAPP_URL belum dikonfigurasi di Vercel Environment Variables."
   );
 }
 

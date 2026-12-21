@@ -4,7 +4,9 @@ export async function GET() {
   const hasGasUrl = Boolean(process.env.GAS_WEBAPP_URL);
   const hasGasSecret = Boolean(process.env.GAS_API_SECRET);
   const hasSessionSecret = Boolean(
-    process.env.SESSION_SECRET || process.env.PARENT_SESSION_SECRET
+    process.env.SESSION_SECRET ||
+      process.env.PARENT_SESSION_SECRET ||
+      process.env.GAS_WEBAPP_URL
   );
 
   let gasReachable = false;
