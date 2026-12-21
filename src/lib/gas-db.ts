@@ -1,3 +1,5 @@
+import { unstable_cache, revalidateTag } from "next/cache";
+
 type Row = Record<string, unknown>;
 type TableName =
   | "schools"
@@ -6,6 +8,15 @@ type TableName =
   | "students"
   | "memorization_logs"
   | "certificates";
+
+const ALL_TABLES: TableName[] = [
+  "schools",
+  "users",
+  "groups",
+  "students",
+  "memorization_logs",
+  "certificates",
+];
 
 type QueryResponse = {
   data: unknown;
@@ -18,9 +29,6 @@ export function isGasDbMode(): boolean {
     process.env.GAS_WEBAPP_URL && !process.env.SUPABASE_SERVICE_ROLE_KEY
   );
 }
-
-// Short in-memory server cache (15 detik) agar bolak-balik halaman super cepat
-const tableCache = new Map<string, { rows: Row[]; expiresAt: number }>();
 
 async function callGas(payload: Record<string, unknown>): Promise<{
   ok: boolean;
@@ -55,37 +63,55 @@ async function callGas(payload: Record<string, unknown>): Promise<{
   }
 }
 
-async function fetchTables(tables: TableName[]): Promise<Record<string, Row[]>> {
-  const result: Record<string, Row[]> = {};
-  const missing: TableName[] = [];
-  const now = Date.now();
+// 1) In-memory short TTL + in-flight promise deduplication (mencegah 7 request paralel ke GAS)
+let memorySnapshot: { data: Record<string, Row[]>; expiresAt: number } | null =
+  null;
+let inFlightSnapshot: Promise<Record<string, Row[]>> | null = null;
 
-  for (const t of tables) {
-    const cached = tableCache.get(t);
-    if (cached && now < cached.expiresAt) {
-      result[t] = cached.rows;
-    } else {
-      missing.push(t);
-    }
-  }
-
-  if (missing.length > 0) {
-    const resp = await callGas({ action: "db_read", tables: missing });
+// 2) Vercel Data Cache (persisten antar serverless invocations, TTL 60 detik, auto-invalidate saat CRUD)
+const getCachedSnapshotFromVercel = unstable_cache(
+  async (): Promise<Record<string, Row[]>> => {
+    const resp = await callGas({ action: "db_read", tables: ALL_TABLES });
     if (!resp.ok || !resp.data) {
       throw new Error(resp.message || "Gagal membaca Google Sheets.");
     }
-    for (const t of missing) {
-      const rows = resp.data[t] ?? [];
-      tableCache.set(t, { rows, expiresAt: Date.now() + 15_000 });
-      result[t] = rows;
-    }
+    return resp.data;
+  },
+  ["gas-db-full-snapshot-v1"],
+  {
+    revalidate: 60,
+    tags: ["gas-db"],
+  }
+);
+
+async function fetchAllTables(): Promise<Record<string, Row[]>> {
+  const now = Date.now();
+  if (memorySnapshot && now < memorySnapshot.expiresAt) {
+    return memorySnapshot.data;
   }
 
-  return result;
+  if (!inFlightSnapshot) {
+    inFlightSnapshot = getCachedSnapshotFromVercel()
+      .then((data) => {
+        memorySnapshot = { data, expiresAt: Date.now() + 10_000 };
+        return data;
+      })
+      .finally(() => {
+        inFlightSnapshot = null;
+      });
+  }
+
+  return inFlightSnapshot;
 }
 
-function invalidateCache(table: TableName) {
-  tableCache.delete(table);
+function invalidateAllCache() {
+  memorySnapshot = null;
+  inFlightSnapshot = null;
+  try {
+    revalidateTag("gas-db");
+  } catch {
+    // Aman diabaikan di luar konteks request Next.js
+  }
 }
 
 function getNestedValue(obj: Row, path: string): unknown {
@@ -246,21 +272,17 @@ class GasQueryBuilder implements PromiseLike<QueryResponse> {
           table: this.table,
           rows,
         });
-        invalidateCache(this.table);
+        invalidateAllCache();
         if (!resp.ok) {
-          return { data: null, error: { message: resp.message ?? "Insert gagal" } };
+          return {
+            data: null,
+            error: { message: resp.message ?? "Insert gagal" },
+          };
         }
         return { data: rows, error: null };
       }
 
-      const neededTables: TableName[] = [this.table];
-      if (this.table === "groups") neededTables.push("users");
-      if (this.table === "students") neededTables.push("groups", "users");
-      if (this.table === "memorization_logs")
-        neededTables.push("students", "groups", "users");
-      if (this.table === "certificates") neededTables.push("students", "groups");
-
-      const all = await fetchTables(neededTables);
+      const all = await fetchAllTables();
       const rawList = all[this.table] ?? [];
 
       const matched = rawList
@@ -277,7 +299,7 @@ class GasQueryBuilder implements PromiseLike<QueryResponse> {
             updates,
           });
         }
-        invalidateCache(this.table);
+        invalidateAllCache();
         return { data: null, error: null };
       }
 
@@ -289,7 +311,7 @@ class GasQueryBuilder implements PromiseLike<QueryResponse> {
             id: item.id,
           });
         }
-        invalidateCache(this.table);
+        invalidateAllCache();
         return { data: null, error: null };
       }
 
@@ -332,14 +354,17 @@ class GasQueryBuilder implements PromiseLike<QueryResponse> {
       return {
         data: null,
         error: {
-          message: err instanceof Error ? err.message : "Kesalahan Google Sheets",
+          message:
+            err instanceof Error ? err.message : "Kesalahan Google Sheets",
         },
       };
     }
   }
 
   then<TResult1 = QueryResponse, TResult2 = never>(
-    onfulfilled?: ((value: QueryResponse) => TResult1 | PromiseLike<TResult1>) | null,
+    onfulfilled?:
+      | ((value: QueryResponse) => TResult1 | PromiseLike<TResult1>)
+      | null,
     onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
   ): Promise<TResult1 | TResult2> {
     return this.execute().then(onfulfilled, onrejected);
