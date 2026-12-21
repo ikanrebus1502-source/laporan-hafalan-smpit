@@ -71,10 +71,13 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     console.error("[POST /api/auth/parent]", err);
+    const detail = err instanceof Error ? err.message : "";
     return NextResponse.json(
       {
         success: false,
-        message: "Terjadi kesalahan pada server. Silakan coba lagi beberapa saat.",
+        message: detail
+          ? `Konfigurasi server belum lengkap: ${detail}`
+          : "Terjadi kesalahan pada server. Silakan coba lagi beberapa saat.",
       },
       { status: 500 }
     );
