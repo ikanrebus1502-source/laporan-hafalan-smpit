@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import type { ParentSessionPayload } from "@/types";
 
 export const PARENT_COOKIE_NAME = "aij_parent_session";
-const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 14; // 14 hari
+const SESSION_DURATION_SECONDS = 60 * 60 * 24; // 24 jam (auto-expire aman)
 
 function getSessionSecret(): string {
   const secret = process.env.PARENT_SESSION_SECRET;
@@ -105,7 +105,7 @@ export async function setParentSessionCookie(
   cookieStore.set(PARENT_COOKIE_NAME, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    sameSite: "strict",
     path: "/",
     maxAge: SESSION_DURATION_SECONDS,
   });

@@ -5,6 +5,11 @@ import {
   setStaffSessionCookie,
   verifyPassword,
 } from "@/lib/auth/staff-session";
+import {
+  checkLoginRateLimit,
+  clearFailedLogin,
+  recordFailedLogin,
+} from "@/lib/auth/rate-limit";
 
 export async function POST(request: NextRequest) {
   try {
@@ -23,6 +28,20 @@ export async function POST(request: NextRequest) {
     }
 
     const usernameLower = parsed.data.username.toLowerCase();
+    const clientIp =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    const rateKey = `staff:${clientIp}:${usernameLower}`;
+    const rate = checkLoginRateLimit(rateKey);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Terlalu banyak percobaan login gagal. Coba lagi dalam ${Math.ceil(rate.retryAfterSeconds / 60)} menit.`,
+        },
+        { status: 429 }
+      );
+    }
+
     const admin = createAdminSupabaseClient();
 
     const { data: users } = await admin
@@ -43,6 +62,7 @@ export async function POST(request: NextRequest) {
     );
 
     if (!matched || !matched.password_hash) {
+      recordFailedLogin(rateKey);
       return NextResponse.json(
         {
           success: false,
@@ -64,6 +84,7 @@ export async function POST(request: NextRequest) {
 
     const ok = verifyPassword(parsed.data.password, matched.password_hash);
     if (!ok) {
+      recordFailedLogin(rateKey);
       return NextResponse.json(
         {
           success: false,
@@ -73,6 +94,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    clearFailedLogin(rateKey);
     await setStaffSessionCookie(matched.id, matched.username, matched.role);
 
     return NextResponse.json({

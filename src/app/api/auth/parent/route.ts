@@ -6,6 +6,11 @@ import {
   setParentSessionCookie,
   verifyPin,
 } from "@/lib/auth/parent-session";
+import {
+  checkLoginRateLimit,
+  clearFailedLogin,
+  recordFailedLogin,
+} from "@/lib/auth/rate-limit";
 
 export async function POST(request: NextRequest) {
   try {
@@ -21,6 +26,20 @@ export async function POST(request: NextRequest) {
     }
 
     const { nis, pin } = parsed.data;
+    const clientIp =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    const rateKey = `parent:${clientIp}:${nis}`;
+    const rate = checkLoginRateLimit(rateKey);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Terlalu banyak percobaan PIN salah. Silakan tunggu ${Math.ceil(rate.retryAfterSeconds / 60)} menit.`,
+        },
+        { status: 429 }
+      );
+    }
+
     const admin = createAdminSupabaseClient();
 
     const { data: student, error } = await admin
@@ -30,6 +49,7 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (error || !student) {
+      recordFailedLogin(rateKey);
       return NextResponse.json(
         {
           success: false,
@@ -53,6 +73,7 @@ export async function POST(request: NextRequest) {
 
     const valid = verifyPin(pin, student.pin_hash as string);
     if (!valid) {
+      recordFailedLogin(rateKey);
       return NextResponse.json(
         {
           success: false,
@@ -63,6 +84,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    clearFailedLogin(rateKey);
     await setParentSessionCookie(student.id as string, student.nis as string);
 
     return NextResponse.json({

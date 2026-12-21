@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { cookies } from "next/headers";
 
 export const STAFF_COOKIE_NAME = "aij_staff_session";
-const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 7; // 7 hari
+const SESSION_DURATION_SECONDS = 60 * 60 * 12; // 12 jam (auto-expire aman)
 
 export interface StaffSessionPayload {
   userId: string;
@@ -117,7 +117,7 @@ export async function setStaffSessionCookie(
   cookieStore.set(STAFF_COOKIE_NAME, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    sameSite: "strict",
     path: "/",
     maxAge: SESSION_DURATION_SECONDS,
   });

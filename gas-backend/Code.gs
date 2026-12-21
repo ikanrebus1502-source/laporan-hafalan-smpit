@@ -127,11 +127,7 @@ var ALLOWED_MIMES = {
 };
 
 function doGet() {
-  return jsonOut({
-    ok: true,
-    service: "SMPIT Amal Insani Jepara — Full Sheets DB & Drive API",
-    timestamp: new Date().toISOString(),
-  });
+  return jsonOut({ ok: true });
 }
 
 function doPost(e) {
@@ -171,7 +167,8 @@ function doPost(e) {
 function verifySecret(incoming) {
   var expected =
     PropertiesService.getScriptProperties().getProperty("GAS_API_SECRET");
-  if (!expected) return true;
+  // Fail-closed: wajib set GAS_API_SECRET di Script Properties & Vercel Env
+  if (!expected) return false;
   return String(incoming || "") === String(expected);
 }
 
