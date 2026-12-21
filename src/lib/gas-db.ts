@@ -112,6 +112,28 @@ async function fetchAllTables(): Promise<Record<string, Row[]>> {
 }
 
 /**
+ * Update snapshot di memori lokal tanpa langsung menghapus Vercel Data Cache,
+ * khusus untuk proses login cepat sebelum `after()` menyelesaikan sinkronisasi ke Sheets.
+ */
+export function patchMemoryRowImmediate(
+  table: TableName,
+  id: string,
+  updates: Row
+) {
+  if (!memorySnapshot) return;
+  const current = memorySnapshot.data[table] ?? [];
+  memorySnapshot = {
+    data: {
+      ...memorySnapshot.data,
+      [table]: current.map((row) =>
+        String(row.id) === id ? { ...row, ...updates } : row
+      ),
+    },
+    expiresAt: Date.now() + 30_000,
+  };
+}
+
+/**
  * Write-Through Cache:
  * Memperbarui snapshot di memori secara langsung setelah Google Sheets sukses menulis,
  * sehingga `revalidatePath()` di dalam Server Action yang sama selesai dalam 0ms

@@ -10,6 +10,12 @@ import {
   getParentSession,
 } from "@/lib/auth/parent-session";
 
+function isFreshlyMinted(iat?: number): boolean {
+  if (typeof iat !== "number") return false;
+  const age = Math.floor(Date.now() / 1000) - iat;
+  return age >= -5 && age <= 12;
+}
+
 export async function GET(request: NextRequest) {
   const roleParam = request.nextUrl.searchParams.get("role");
   const admin = createAdminSupabaseClient();
@@ -34,8 +40,8 @@ export async function GET(request: NextRequest) {
     if (
       !student ||
       student.status === "inactive" ||
-      !activeSid ||
-      activeSid !== parentSession.sid
+      (!isFreshlyMinted(parentSession.iat) &&
+        (!activeSid || activeSid !== parentSession.sid))
     ) {
       await clearParentSessionCookie();
       return NextResponse.json({ active: false, reason: "other_device" });
@@ -64,8 +70,8 @@ export async function GET(request: NextRequest) {
   if (
     !user ||
     !user.is_active ||
-    !activeSid ||
-    activeSid !== staffSession.sid
+    (!isFreshlyMinted(staffSession.iat) &&
+      (!activeSid || activeSid !== staffSession.sid))
   ) {
     await clearStaffSessionCookie();
     return NextResponse.json({ active: false, reason: "other_device" });

@@ -9,6 +9,7 @@ export interface StaffSessionPayload {
   username: string;
   role: "admin" | "teacher";
   sid?: string;
+  iat?: number;
   exp: number;
 }
 
@@ -129,12 +130,14 @@ export function signStaffSession(
   role: "admin" | "teacher",
   sid: string
 ): string {
+  const nowSec = Math.floor(Date.now() / 1000);
   const payload: StaffSessionPayload = {
     userId,
     username,
     role,
     sid,
-    exp: Math.floor(Date.now() / 1000) + SESSION_DURATION_SECONDS,
+    iat: nowSec,
+    exp: nowSec + SESSION_DURATION_SECONDS,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const sig = crypto

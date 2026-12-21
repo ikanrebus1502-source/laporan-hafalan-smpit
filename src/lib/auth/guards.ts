@@ -8,6 +8,14 @@ import {
 } from "@/lib/auth/staff-session";
 import type { School, StaffUser, Student } from "@/types";
 
+const FRESH_LOGIN_GRACE_SECONDS = 12;
+
+function isFreshlyMintedSession(iat?: number): boolean {
+  if (typeof iat !== "number") return false;
+  const age = Math.floor(Date.now() / 1000) - iat;
+  return age >= -5 && age <= FRESH_LOGIN_GRACE_SECONDS;
+}
+
 export const getCurrentStaff = cache(async (): Promise<StaffUser | null> => {
   const session = await getStaffSession();
   if (!session || !session.sid) return null;
@@ -24,10 +32,14 @@ export const getCurrentStaff = cache(async (): Promise<StaffUser | null> => {
   if (!profile || !profile.is_active) return null;
 
   // Verifikasi 1 Akun = 1 Perangkat: tolak jika sid sudah tergantikan oleh login di perangkat lain
+  // (Izinkan masa transisi singkat bagi sesi yang baru saja login saat after() menyimpan sid ke Sheets)
   const activeSid = extractSidFromCredential(
     (profile as { password_hash?: string | null }).password_hash
   );
-  if (!activeSid || activeSid !== session.sid) {
+  if (
+    !isFreshlyMintedSession(session.iat) &&
+    (!activeSid || activeSid !== session.sid)
+  ) {
     return null;
   }
 
@@ -108,7 +120,10 @@ export async function requireParent(): Promise<{
   const activeSid = extractSidFromCredential(
     (studentData as { pin_hash?: string | null }).pin_hash
   );
-  if (!activeSid || activeSid !== session.sid) {
+  if (
+    !isFreshlyMintedSession(session.iat) &&
+    (!activeSid || activeSid !== session.sid)
+  ) {
     redirect("/login?tab=wali&reason=other_device");
   }
 

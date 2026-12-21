@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
@@ -52,6 +52,13 @@ export function LoginClient({
   );
   const [showSecret, setShowSecret] = useState(false);
 
+  // Pre-warm database cache di belakang layar saat user mengetik username/NIS di halaman login
+  useEffect(() => {
+    void fetch("/api/auth/warmup", { method: "GET", cache: "no-store" }).catch(
+      () => undefined
+    );
+  }, []);
+
   // State Orang Tua (NIS + PIN)
   const [nis, setNis] = useState("");
   const [pin, setPin] = useState("");
@@ -98,8 +105,7 @@ export function LoginClient({
         return;
       }
       setTabAuthRole("parent");
-      router.push("/wali");
-      router.refresh();
+      router.replace("/wali");
     } catch {
       hideAuthLoader();
       setError("Gagal terhubung ke server. Periksa koneksi internet Anda.");
@@ -131,8 +137,7 @@ export function LoginClient({
       }
       const target = json.redirectTo ?? "/admin";
       setTabAuthRole(target.startsWith("/guru") ? "teacher" : "admin");
-      router.push(target);
-      router.refresh();
+      router.replace(target);
     } catch {
       hideAuthLoader();
       setError("Terjadi kesalahan saat masuk. Silakan coba lagi.");

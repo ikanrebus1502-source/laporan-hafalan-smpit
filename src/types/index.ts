@@ -120,6 +120,7 @@ export interface ParentSessionPayload {
   studentId: string;
   nis: string;
   sid?: string;
+  iat?: number;
   exp: number;
 }
 

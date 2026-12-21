@@ -1,5 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import { patchMemoryRowImmediate } from "@/lib/gas-db";
 import { parentLoginSchema } from "@/lib/validators";
 import {
   clearParentSessionCookie,
@@ -90,22 +91,28 @@ export async function POST(request: NextRequest) {
 
     clearFailedLogin(rateKey);
 
-    // 1 Akun = 1 Perangkat: simpan sid baru pada siswa agar perangkat lama otomatis logout
+    // 1 Akun = 1 Perangkat: simpan sid baru di background via after() agar masuk portal instan
     const sid = crypto.randomUUID();
-    await admin
-      .from("students")
-      .update({
-        pin_hash: attachSidToCredential(String(student.pin_hash), sid),
-      })
-      .eq("id", student.id as string);
+    const nextPinHash = attachSidToCredential(String(student.pin_hash), sid);
+    const studentId = student.id as string;
+
+    patchMemoryRowImmediate("students", studentId, {
+      pin_hash: nextPinHash,
+    });
+    after(async () => {
+      try {
+        await admin
+          .from("students")
+          .update({ pin_hash: nextPinHash })
+          .eq("id", studentId);
+      } catch (e) {
+        console.error("[after parent sid sync]", e);
+      }
+    });
 
     // 1 Perangkat = 1 Akun: bersihkan sesi Guru/Admin jika ada di browser ini
     await clearStaffSessionCookie();
-    await setParentSessionCookie(
-      student.id as string,
-      student.nis as string,
-      sid
-    );
+    await setParentSessionCookie(studentId, student.nis as string, sid);
 
     return NextResponse.json({
       success: true,

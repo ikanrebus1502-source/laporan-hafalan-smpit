@@ -53,11 +53,13 @@ export function signParentSession(
   nis: string,
   sid: string
 ): string {
+  const nowSec = Math.floor(Date.now() / 1000);
   const payload: ParentSessionPayload = {
     studentId,
     nis,
     sid,
-    exp: Math.floor(Date.now() / 1000) + SESSION_DURATION_SECONDS,
+    iat: nowSec,
+    exp: nowSec + SESSION_DURATION_SECONDS,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const sig = crypto

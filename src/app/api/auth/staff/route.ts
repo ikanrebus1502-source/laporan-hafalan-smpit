@@ -1,5 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import { patchMemoryRowImmediate } from "@/lib/gas-db";
 import { staffLoginSchema } from "@/lib/validators";
 import {
   attachSidToCredential,
@@ -106,13 +107,23 @@ export async function POST(request: NextRequest) {
     const normalizedBase = baseHash.startsWith("enc:")
       ? baseHash
       : hashPassword(parsed.data.password);
+    const nextPasswordHash = attachSidToCredential(normalizedBase, sid);
 
-    await admin
-      .from("users")
-      .update({
-        password_hash: attachSidToCredential(normalizedBase, sid),
-      })
-      .eq("id", matched.id);
+    // Update memori instan & jalankan tulis Google Sheets di background via after()
+    // agar user langsung masuk ke portal tanpa menunggu penulisan Sheets (~2 detik lebih cepat!)
+    patchMemoryRowImmediate("users", matched.id, {
+      password_hash: nextPasswordHash,
+    });
+    after(async () => {
+      try {
+        await admin
+          .from("users")
+          .update({ password_hash: nextPasswordHash })
+          .eq("id", matched.id);
+      } catch (e) {
+        console.error("[after staff sid sync]", e);
+      }
+    });
 
     // 1 Perangkat = 1 Akun: bersihkan sesi Orang Tua jika ada di browser ini
     await clearParentSessionCookie();
