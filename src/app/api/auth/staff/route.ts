@@ -1,0 +1,93 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import { staffLoginSchema } from "@/lib/validators";
+import {
+  setStaffSessionCookie,
+  verifyPassword,
+} from "@/lib/auth/staff-session";
+
+export async function POST(request: NextRequest) {
+  try {
+    const body: unknown = await request.json();
+    const parsed = staffLoginSchema.safeParse(body);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            parsed.error.errors[0]?.message ?? "Username atau password tidak valid.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const usernameLower = parsed.data.username.toLowerCase();
+    const admin = createAdminSupabaseClient();
+
+    const { data: users } = await admin
+      .from("users")
+      .select("id, name, username, password_hash, role, is_active");
+
+    const userList = (users ?? []) as unknown as {
+      id: string;
+      name: string;
+      username: string;
+      password_hash: string | null;
+      role: "admin" | "teacher";
+      is_active: boolean;
+    }[];
+
+    const matched = userList.find(
+      (u) => String(u.username || "").toLowerCase() === usernameLower
+    );
+
+    if (!matched || !matched.password_hash) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Username atau password salah. Silakan periksa kembali.",
+        },
+        { status: 401 }
+      );
+    }
+
+    if (!matched.is_active) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Akun Anda sedang dinonaktifkan oleh Admin.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const ok = verifyPassword(parsed.data.password, matched.password_hash);
+    if (!ok) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Username atau password salah. Silakan periksa kembali.",
+        },
+        { status: 401 }
+      );
+    }
+
+    await setStaffSessionCookie(matched.id, matched.username, matched.role);
+
+    return NextResponse.json({
+      success: true,
+      role: matched.role,
+      redirectTo: matched.role === "admin" ? "/admin" : "/guru",
+    });
+  } catch (err) {
+    console.error("[POST /api/auth/staff]", err);
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Terjadi kesalahan saat memeriksa akun. Silakan coba lagi.",
+      },
+      { status: 500 }
+    );
+  }
+}
