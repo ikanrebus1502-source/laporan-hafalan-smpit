@@ -32,7 +32,7 @@ async function callGas(payload: Record<string, unknown>): Promise<{
 
   const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
     body: JSON.stringify({
       secret: process.env.GAS_API_SECRET ?? "",
       ...payload,
@@ -41,11 +41,18 @@ async function callGas(payload: Record<string, unknown>): Promise<{
     cache: "no-store",
   });
 
-  return (await res.json()) as {
-    ok: boolean;
-    data?: Record<string, Row[]>;
-    message?: string;
-  };
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as {
+      ok: boolean;
+      data?: Record<string, Row[]>;
+      message?: string;
+    };
+  } catch {
+    throw new Error(
+      "Respon Google Apps Script bukan JSON. Pastikan Deploy Web App menggunakan akses 'Siapa saja (Anyone)' dan URL berakhir dengan /exec."
+    );
+  }
 }
 
 async function fetchTables(tables: TableName[]): Promise<Record<string, Row[]>> {

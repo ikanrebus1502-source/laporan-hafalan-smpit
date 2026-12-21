@@ -188,17 +188,31 @@ function jsonOut(obj) {
 function getOrCreateSpreadsheet() {
   var props = PropertiesService.getScriptProperties();
   var ssId = props.getProperty("SPREADSHEET_ID");
+  var rootFolder = getOrCreateRootFolder();
   if (ssId) {
     try {
-      return SpreadsheetApp.openById(ssId);
+      var existingSs = SpreadsheetApp.openById(ssId);
+      // Pastikan file Spreadsheet berada di dalam folder SMPIT-Amal-Insani-Hafalan
+      moveSpreadsheetIntoRoot(ssId, rootFolder);
+      return existingSs;
     } catch (_e) {
       // Buat baru jika tidak ditemukan
     }
   }
   var ss = SpreadsheetApp.create(SPREADSHEET_NAME);
   props.setProperty("SPREADSHEET_ID", ss.getId());
+  moveSpreadsheetIntoRoot(ss.getId(), rootFolder);
   ensureAllSheets(ss);
   return ss;
+}
+
+function moveSpreadsheetIntoRoot(ssId, rootFolder) {
+  try {
+    var file = DriveApp.getFileById(ssId);
+    file.moveTo(rootFolder);
+  } catch (_e) {
+    // Abaikan jika sudah berada di folder target
+  }
 }
 
 function ensureAllSheets(ss) {
@@ -234,6 +248,14 @@ function ensureAllSheets(ss) {
       "numeric",
       new Date().toISOString(),
     ]);
+  }
+
+  // Hapus Sheet1 kosong bawaan jika 6 tabel utama sudah dibuat
+  var defaultSheet = ss.getSheetByName("Sheet1");
+  if (defaultSheet && ss.getSheets().length > 1) {
+    try {
+      ss.deleteSheet(defaultSheet);
+    } catch (_e) {}
   }
 
   // Isi 1 akun Admin bawaan (username: admin, pass: admin123) jika sheet users masih kosong

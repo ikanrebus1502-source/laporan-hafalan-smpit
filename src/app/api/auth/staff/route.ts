@@ -82,10 +82,13 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     console.error("[POST /api/auth/staff]", err);
+    const detail = err instanceof Error ? err.message : "";
     return NextResponse.json(
       {
         success: false,
-        message: "Terjadi kesalahan saat memeriksa akun. Silakan coba lagi.",
+        message: detail
+          ? `Gagal memeriksa akun: ${detail}`
+          : "Terjadi kesalahan saat memeriksa akun. Silakan coba lagi.",
       },
       { status: 500 }
     );
