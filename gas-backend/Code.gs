@@ -187,18 +187,41 @@ function jsonOut(obj) {
 
 function getOrCreateSpreadsheet() {
   var props = PropertiesService.getScriptProperties();
-  var ssId = props.getProperty("SPREADSHEET_ID");
   var rootFolder = getOrCreateRootFolder();
+
+  // 1. Jika script dibuat lewat menu Ekstensi -> Apps Script dari dalam Spreadsheet,
+  // langsung pakai Spreadsheet tersebut (dan ganti namanya otomatis)!
+  try {
+    var boundSs = SpreadsheetApp.getActiveSpreadsheet();
+    if (boundSs) {
+      if (
+        boundSs.getName().indexOf("tanpa judul") !== -1 ||
+        boundSs.getName().indexOf("Untitled") !== -1
+      ) {
+        boundSs.rename(SPREADSHEET_NAME);
+      }
+      props.setProperty("SPREADSHEET_ID", boundSs.getId());
+      moveSpreadsheetIntoRoot(boundSs.getId(), rootFolder);
+      ensureAllSheets(boundSs);
+      return boundSs;
+    }
+  } catch (_e) {
+    // Bukan container-bound script, lanjut cek SPREADSHEET_ID
+  }
+
+  // 2. Cek SPREADSHEET_ID yang tersimpan di Script Properties
+  var ssId = props.getProperty("SPREADSHEET_ID");
   if (ssId) {
     try {
       var existingSs = SpreadsheetApp.openById(ssId);
-      // Pastikan file Spreadsheet berada di dalam folder SMPIT-Amal-Insani-Hafalan
       moveSpreadsheetIntoRoot(ssId, rootFolder);
       return existingSs;
     } catch (_e) {
       // Buat baru jika tidak ditemukan
     }
   }
+
+  // 3. Buat Spreadsheet baru di dalam folder SMPIT-Amal-Insani-Hafalan
   var ss = SpreadsheetApp.create(SPREADSHEET_NAME);
   props.setProperty("SPREADSHEET_ID", ss.getId());
   moveSpreadsheetIntoRoot(ss.getId(), rootFolder);
