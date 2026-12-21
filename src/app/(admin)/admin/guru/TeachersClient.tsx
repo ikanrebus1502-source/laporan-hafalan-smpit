@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { startTransition, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Pencil, Plus, UserCheck, UserX } from "lucide-react";
 import type { StaffUser } from "@/types";
@@ -118,7 +118,9 @@ export function TeachersClient({
       } else {
         showToast("success", res.message);
         resetForm();
-        router.refresh();
+        startTransition(() => {
+          router.refresh();
+        });
       }
     } catch {
       setTeachers(prev);
@@ -152,7 +154,9 @@ export function TeachersClient({
         showToast("error", res.message);
       } else {
         showToast("success", res.message);
-        router.refresh();
+        startTransition(() => {
+          router.refresh();
+        });
       }
     } catch {
       setTeachers(prev);

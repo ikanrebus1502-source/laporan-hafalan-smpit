@@ -179,15 +179,42 @@ function jsonOut(obj) {
 }
 
 // ============================================================================
-// GOOGLE SHEETS DATABASE ENGINE
+// GOOGLE SHEETS DATABASE ENGINE (ULTRA-FAST HOT PATH — ZERO DRIVEAPP OVERHEAD)
 // ============================================================================
 
+var MEMO_SS = null;
+
 function getOrCreateSpreadsheet() {
+  if (MEMO_SS) return MEMO_SS;
+
   var props = PropertiesService.getScriptProperties();
+  var ssId = props.getProperty("SPREADSHEET_ID");
+  var dbReady = props.getProperty("DB_READY") === "1";
+
+  // FAST PATH (~100ms): Buka langsung Spreadsheet tanpa panggil DriveApp/moveTo/ensureAllSheets!
+  if (ssId && dbReady) {
+    try {
+      MEMO_SS = SpreadsheetApp.openById(ssId);
+      return MEMO_SS;
+    } catch (_e) {
+      // Lanjut fallback inisialisasi jika ID berubah
+    }
+  }
+
+  // Jika container-bound script dan sudah diinisialisasi sebelumnya
+  if (dbReady) {
+    try {
+      var activeFast = SpreadsheetApp.getActiveSpreadsheet();
+      if (activeFast) {
+        MEMO_SS = activeFast;
+        return MEMO_SS;
+      }
+    } catch (_e) {}
+  }
+
+  // COLD INIT (Hanya berjalan SEKALI seumur hidup saat database pertama kali disiapkan)
   var rootFolder = getOrCreateRootFolder();
 
-  // 1. Jika script dibuat lewat menu Ekstensi -> Apps Script dari dalam Spreadsheet,
-  // langsung pakai Spreadsheet tersebut (dan ganti namanya otomatis)!
   try {
     var boundSs = SpreadsheetApp.getActiveSpreadsheet();
     if (boundSs) {
@@ -197,32 +224,37 @@ function getOrCreateSpreadsheet() {
       ) {
         boundSs.rename(SPREADSHEET_NAME);
       }
-      props.setProperty("SPREADSHEET_ID", boundSs.getId());
       moveSpreadsheetIntoRoot(boundSs.getId(), rootFolder);
       ensureAllSheets(boundSs);
+      props.setProperties({
+        SPREADSHEET_ID: boundSs.getId(),
+        DB_READY: "1",
+      });
+      MEMO_SS = boundSs;
       return boundSs;
     }
   } catch (_e) {
-    // Bukan container-bound script, lanjut cek SPREADSHEET_ID
+    // Bukan container-bound script
   }
 
-  // 2. Cek SPREADSHEET_ID yang tersimpan di Script Properties
-  var ssId = props.getProperty("SPREADSHEET_ID");
   if (ssId) {
     try {
       var existingSs = SpreadsheetApp.openById(ssId);
-      moveSpreadsheetIntoRoot(ssId, rootFolder);
+      ensureAllSheets(existingSs);
+      props.setProperty("DB_READY", "1");
+      MEMO_SS = existingSs;
       return existingSs;
-    } catch (_e) {
-      // Buat baru jika tidak ditemukan
-    }
+    } catch (_e) {}
   }
 
-  // 3. Buat Spreadsheet baru di dalam folder SMPIT-Amal-Insani-Hafalan
   var ss = SpreadsheetApp.create(SPREADSHEET_NAME);
-  props.setProperty("SPREADSHEET_ID", ss.getId());
   moveSpreadsheetIntoRoot(ss.getId(), rootFolder);
   ensureAllSheets(ss);
+  props.setProperties({
+    SPREADSHEET_ID: ss.getId(),
+    DB_READY: "1",
+  });
+  MEMO_SS = ss;
   return ss;
 }
 
@@ -339,7 +371,7 @@ function readSheetRows(table) {
 
   var serialized = JSON.stringify(rows);
   if (serialized.length < 95000) {
-    cache.put(cacheKey, serialized, 60);
+    cache.put(cacheKey, serialized, 600);
   }
   return rows;
 }
@@ -376,8 +408,25 @@ function invalidateTableCache(table) {
 function handleDbRead(body) {
   var tables = body.tables || (body.table ? [body.table] : []);
   var result = {};
+  if (!tables.length) return { ok: true, data: result };
+
+  // 1-call batch CacheService lookup untuk semua tabel sekaligus
+  var cache = CacheService.getScriptCache();
+  var cacheKeys = [];
+  for (var k = 0; k < tables.length; k++) {
+    cacheKeys.push("SHEET_ROWS_" + String(tables[k]));
+  }
+  var cachedMap = cache.getAll(cacheKeys) || {};
+
   for (var i = 0; i < tables.length; i++) {
     var t = String(tables[i]);
+    var ck = "SHEET_ROWS_" + t;
+    if (cachedMap[ck]) {
+      try {
+        result[t] = JSON.parse(cachedMap[ck]);
+        continue;
+      } catch (_e) {}
+    }
     result[t] = readSheetRows(t);
   }
   return { ok: true, data: result };
@@ -443,37 +492,44 @@ function handleDbUpdate(body) {
   try {
     var ss = getOrCreateSpreadsheet();
     var sheet = ss.getSheetByName(table);
-    if (!sheet || sheet.getLastRow() < 2) {
+    var lastRow = sheet ? sheet.getLastRow() : 0;
+    if (!sheet || lastRow < 2) {
       return { ok: false, message: "Data tidak ditemukan." };
     }
 
-    var range = sheet.getRange(1, 1, sheet.getLastRow(), sheet.getLastColumn());
-    var values = range.getValues();
-    var sheetHeaders = values[0];
+    var lastCol = sheet.getLastColumn();
+    var sheetHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
     var idCol = sheetHeaders.indexOf("id");
-    var updated = false;
+    if (idCol === -1) idCol = 0;
 
-    for (var r = 1; r < values.length; r++) {
-      if (String(values[r][idCol]) === id) {
-        for (var c = 0; c < sheetHeaders.length; c++) {
-          var colName = String(sheetHeaders[c]);
-          if (updates.hasOwnProperty(colName)) {
-            var val = updates[colName];
-            values[r][c] = val === null || val === undefined ? "" : val;
-          }
-        }
-        sheet
-          .getRange(r + 1, 1, 1, sheetHeaders.length)
-          .setValues([values[r]]);
-        updated = true;
+    // Hanya baca 1 kolom ID untuk mencari baris target secara instan
+    var idValues = sheet.getRange(2, idCol + 1, lastRow - 1, 1).getValues();
+    var targetRowIndex = -1;
+    for (var i = 0; i < idValues.length; i++) {
+      if (String(idValues[i][0]) === id) {
+        targetRowIndex = i + 2; // 1-indexed di Sheets (+ header row)
         break;
       }
     }
 
+    if (targetRowIndex === -1) {
+      return { ok: false, message: "ID tidak ditemukan." };
+    }
+
+    var rowValues = sheet.getRange(targetRowIndex, 1, 1, lastCol).getValues()[0];
+    for (var c = 0; c < sheetHeaders.length; c++) {
+      var colName = String(sheetHeaders[c]);
+      if (updates.hasOwnProperty(colName)) {
+        var val = updates[colName];
+        rowValues[c] = val === null || val === undefined ? "" : val;
+      }
+    }
+    sheet.getRange(targetRowIndex, 1, 1, lastCol).setValues([rowValues]);
+
     invalidateTableCache(table);
     return {
-      ok: updated,
-      message: updated ? "Berhasil diperbarui." : "ID tidak ditemukan.",
+      ok: true,
+      message: "Berhasil diperbarui.",
     };
   } finally {
     lock.releaseLock();

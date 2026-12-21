@@ -94,12 +94,8 @@ export async function saveSchoolSettingsAction(payload: {
   }
 
   invalidateSchoolSettingsCache();
-  revalidatePath("/", "layout");
-  revalidatePath("/login");
   revalidatePath("/admin", "layout");
-  revalidatePath("/admin/pengaturan");
-  revalidatePath("/guru", "layout");
-  revalidatePath("/wali", "layout");
+  revalidatePath("/login");
   return { success: true, message: "Pengaturan sekolah & media berhasil disimpan." };
 }
 

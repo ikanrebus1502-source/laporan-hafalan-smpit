@@ -63,12 +63,12 @@ async function callGas(payload: Record<string, unknown>): Promise<{
   }
 }
 
-// 1) In-memory short TTL + in-flight promise deduplication (mencegah 7 request paralel ke GAS)
+// 1) In-memory snapshot + in-flight promise deduplication
 let memorySnapshot: { data: Record<string, Row[]>; expiresAt: number } | null =
   null;
 let inFlightSnapshot: Promise<Record<string, Row[]>> | null = null;
 
-// 2) Vercel Data Cache (persisten antar serverless invocations, TTL 60 detik, auto-invalidate saat CRUD)
+// 2) Vercel Data Cache (persisten antar serverless invocations, TTL 300 detik, auto-invalidate saat CRUD)
 const getCachedSnapshotFromVercel = unstable_cache(
   async (): Promise<Record<string, Row[]>> => {
     const resp = await callGas({ action: "db_read", tables: ALL_TABLES });
@@ -77,9 +77,9 @@ const getCachedSnapshotFromVercel = unstable_cache(
     }
     return resp.data;
   },
-  ["gas-db-full-snapshot-v1"],
+  ["gas-db-full-snapshot-v2"],
   {
-    revalidate: 60,
+    revalidate: 300,
     tags: ["gas-db"],
   }
 );
@@ -93,8 +93,15 @@ async function fetchAllTables(): Promise<Record<string, Row[]>> {
   if (!inFlightSnapshot) {
     inFlightSnapshot = getCachedSnapshotFromVercel()
       .then((data) => {
-        memorySnapshot = { data, expiresAt: Date.now() + 10_000 };
-        return data;
+        // Clone ringan agar mutasi write-through aman
+        const cloned: Record<string, Row[]> = {};
+        for (const t of ALL_TABLES) {
+          cloned[t] = Array.isArray(data[t])
+            ? data[t].map((r) => ({ ...r }))
+            : [];
+        }
+        memorySnapshot = { data: cloned, expiresAt: Date.now() + 30_000 };
+        return cloned;
       })
       .finally(() => {
         inFlightSnapshot = null;
@@ -104,8 +111,28 @@ async function fetchAllTables(): Promise<Record<string, Row[]>> {
   return inFlightSnapshot;
 }
 
-function invalidateAllCache() {
-  memorySnapshot = null;
+/**
+ * Write-Through Cache:
+ * Memperbarui snapshot di memori secara langsung setelah Google Sheets sukses menulis,
+ * sehingga `revalidatePath()` di dalam Server Action yang sama selesai dalam 0ms
+ * tanpa perlu melakukan HTTP roundtrip kedua ke Google Apps Script.
+ */
+function commitWriteThrough(
+  table: TableName,
+  mutator: ((rows: Row[]) => Row[]) | null
+) {
+  if (memorySnapshot && mutator) {
+    const current = memorySnapshot.data[table] ?? [];
+    memorySnapshot = {
+      data: {
+        ...memorySnapshot.data,
+        [table]: mutator(current),
+      },
+      expiresAt: Date.now() + 30_000,
+    };
+  } else {
+    memorySnapshot = null;
+  }
   inFlightSnapshot = null;
   try {
     revalidateTag("gas-db");
@@ -185,6 +212,8 @@ class GasQueryBuilder implements PromiseLike<QueryResponse> {
   private table: TableName;
   private mode: "select" | "insert" | "update" | "delete" = "select";
   private filters: ((row: Row) => boolean)[] = [];
+  private eqFilters = new Map<string, unknown>();
+  private hasNonEqFilter = false;
   private orders: { col: string; ascending: boolean }[] = [];
   private limitVal: number | null = null;
   private singleMode = false;
@@ -221,16 +250,19 @@ class GasQueryBuilder implements PromiseLike<QueryResponse> {
   }
 
   eq(col: string, val: unknown) {
+    this.eqFilters.set(col, val);
     this.filters.push((row) => getNestedValue(row, col) === val);
     return this;
   }
 
   in(col: string, vals: unknown[]) {
+    this.hasNonEqFilter = true;
     this.filters.push((row) => vals.includes(getNestedValue(row, col)));
     return this;
   }
 
   gte(col: string, val: string | number) {
+    this.hasNonEqFilter = true;
     this.filters.push((row) => {
       const v = getNestedValue(row, col);
       return v !== null && v !== undefined && String(v) >= String(val);
@@ -239,6 +271,7 @@ class GasQueryBuilder implements PromiseLike<QueryResponse> {
   }
 
   lte(col: string, val: string | number) {
+    this.hasNonEqFilter = true;
     this.filters.push((row) => {
       const v = getNestedValue(row, col);
       return v !== null && v !== undefined && String(v) <= String(val);
@@ -261,27 +294,99 @@ class GasQueryBuilder implements PromiseLike<QueryResponse> {
     return this;
   }
 
+  private isDirectSingleIdMutation(): string | null {
+    if (
+      !this.hasNonEqFilter &&
+      this.filters.length === 1 &&
+      this.eqFilters.size === 1 &&
+      this.eqFilters.has("id")
+    ) {
+      const rawId = this.eqFilters.get("id");
+      if (typeof rawId === "string" && rawId.length > 0) {
+        return rawId;
+      }
+    }
+    return null;
+  }
+
   private async execute(): Promise<QueryResponse> {
     try {
+      // FAST-PATH 1: INSERT langsung + write-through cache
       if (this.mode === "insert") {
-        const rows = Array.isArray(this.payload)
+        const nowIso = new Date().toISOString();
+        const rawRows = Array.isArray(this.payload)
           ? (this.payload as Row[])
           : [this.payload as Row];
+        const rows = rawRows.map((r) => ({
+          ...r,
+          id:
+            typeof r.id === "string" && r.id.length > 0
+              ? r.id
+              : crypto.randomUUID(),
+          ...(this.table !== "schools" && !r.created_at
+            ? { created_at: nowIso }
+            : {}),
+        }));
+
         const resp = await callGas({
           action: "db_insert",
           table: this.table,
           rows,
         });
-        invalidateAllCache();
         if (!resp.ok) {
           return {
             data: null,
             error: { message: resp.message ?? "Insert gagal" },
           };
         }
+        commitWriteThrough(this.table, (curr) => [...curr, ...rows]);
         return { data: rows, error: null };
       }
 
+      // FAST-PATH 2: UPDATE berdasarkan `.eq("id", id)` tanpa perlu db_read pendahuluan
+      const directId = this.isDirectSingleIdMutation();
+      if (this.mode === "update" && directId) {
+        const updates = this.payload as Row;
+        const resp = await callGas({
+          action: "db_update",
+          table: this.table,
+          id: directId,
+          updates,
+        });
+        if (!resp.ok) {
+          return {
+            data: null,
+            error: { message: resp.message ?? "Update gagal" },
+          };
+        }
+        commitWriteThrough(this.table, (curr) =>
+          curr.map((row) =>
+            String(row.id) === directId ? { ...row, ...updates } : row
+          )
+        );
+        return { data: null, error: null };
+      }
+
+      // FAST-PATH 3: DELETE berdasarkan `.eq("id", id)` tanpa perlu db_read pendahuluan
+      if (this.mode === "delete" && directId) {
+        const resp = await callGas({
+          action: "db_delete",
+          table: this.table,
+          id: directId,
+        });
+        if (!resp.ok) {
+          return {
+            data: null,
+            error: { message: resp.message ?? "Delete gagal" },
+          };
+        }
+        commitWriteThrough(this.table, (curr) =>
+          curr.filter((row) => String(row.id) !== directId)
+        );
+        return { data: null, error: null };
+      }
+
+      // SELECT (atau update/delete kompleks non-ID)
       const all = await fetchAllTables();
       const rawList = all[this.table] ?? [];
 
@@ -291,6 +396,7 @@ class GasQueryBuilder implements PromiseLike<QueryResponse> {
 
       if (this.mode === "update") {
         const updates = this.payload as Row;
+        const matchedIds = new Set(matched.map((m) => String(m.id)));
         for (const item of matched) {
           await callGas({
             action: "db_update",
@@ -299,11 +405,16 @@ class GasQueryBuilder implements PromiseLike<QueryResponse> {
             updates,
           });
         }
-        invalidateAllCache();
+        commitWriteThrough(this.table, (curr) =>
+          curr.map((row) =>
+            matchedIds.has(String(row.id)) ? { ...row, ...updates } : row
+          )
+        );
         return { data: null, error: null };
       }
 
       if (this.mode === "delete") {
+        const matchedIds = new Set(matched.map((m) => String(m.id)));
         for (const item of matched) {
           await callGas({
             action: "db_delete",
@@ -311,7 +422,9 @@ class GasQueryBuilder implements PromiseLike<QueryResponse> {
             id: item.id,
           });
         }
-        invalidateAllCache();
+        commitWriteThrough(this.table, (curr) =>
+          curr.filter((row) => !matchedIds.has(String(row.id)))
+        );
         return { data: null, error: null };
       }
 
