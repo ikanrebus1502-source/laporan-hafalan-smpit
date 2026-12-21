@@ -177,13 +177,20 @@ export async function updateTeacherAction(payload: {
   avatar_url?: string | null;
   avatar_file_id?: string | null;
 }): Promise<ActionResult> {
-  await requireAdmin();
+  const currentAdmin = await requireAdmin();
 
   const parsed = teacherUpdateSchema.safeParse(payload);
   if (!parsed.success) {
     return {
       success: false,
       message: parsed.error.errors[0]?.message ?? "Data guru tidak valid.",
+    };
+  }
+
+  if (parsed.data.id === currentAdmin.id && !parsed.data.is_active) {
+    return {
+      success: false,
+      message: "Anda tidak dapat menonaktifkan akun Admin yang sedang digunakan.",
     };
   }
 
