@@ -54,6 +54,13 @@ export const teacherUpdateSchema = z.object({
   name: z.string().trim().min(3, "Nama minimal 3 karakter.").max(120),
   role: z.enum(["admin", "teacher"]),
   is_active: z.boolean(),
+  password: z
+    .string()
+    .trim()
+    .refine((val) => val.length === 0 || (val.length >= 6 && val.length <= 72), {
+      message: "Password minimal 6 karakter (atau kosongkan jika tidak diubah).",
+    })
+    .optional(),
 });
 
 export const groupSchema = z.object({

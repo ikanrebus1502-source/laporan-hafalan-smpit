@@ -29,17 +29,59 @@ function getSecret(): string {
   );
 }
 
+function getAesKey(): Buffer {
+  return crypto.createHash("sha256").update(`aes:${getSecret()}`).digest();
+}
+
 export function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, 32).toString("hex");
-  return `${salt}:${derived}`;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", getAesKey(), iv);
+  const encrypted = Buffer.concat([
+    cipher.update(password, "utf8"),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+  return `enc:${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
+}
+
+export function revealPasswordForAdmin(
+  storedHash: string | null | undefined
+): string | null {
+  if (!storedHash) return null;
+  if (storedHash.startsWith("plain:")) {
+    return storedHash.slice(6);
+  }
+  if (storedHash.startsWith("enc:")) {
+    try {
+      const [, ivHex, tagHex, dataHex] = storedHash.split(":");
+      if (!ivHex || !tagHex || !dataHex) return null;
+      const decipher = crypto.createDecipheriv(
+        "aes-256-gcm",
+        getAesKey(),
+        Buffer.from(ivHex, "hex")
+      );
+      decipher.setAuthTag(Buffer.from(tagHex, "hex"));
+      const decrypted = Buffer.concat([
+        decipher.update(Buffer.from(dataHex, "hex")),
+        decipher.final(),
+      ]);
+      return decrypted.toString("utf8");
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export function verifyPassword(password: string, storedHash: string): boolean {
   if (!storedHash) return false;
-  // Mendukung format "plain:<password>" khusus bootstrap awal di Google Sheets
-  if (storedHash.startsWith("plain:")) {
-    return password === storedHash.slice(6);
+  if (storedHash.startsWith("plain:") || storedHash.startsWith("enc:")) {
+    const revealed = revealPasswordForAdmin(storedHash);
+    if (revealed === null) return false;
+    const a = Buffer.from(password, "utf8");
+    const b = Buffer.from(revealed, "utf8");
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
   }
   const parts = storedHash.split(":");
   if (parts.length !== 2) return false;

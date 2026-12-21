@@ -33,6 +33,7 @@ export interface StaffUser {
   is_active: boolean;
   avatar_url?: string | null;
   avatar_file_id?: string | null;
+  visible_password?: string | null;
   created_at: string;
 }
 

@@ -170,6 +170,7 @@ export async function updateTeacherAction(payload: {
   name: string;
   role: "admin" | "teacher";
   is_active: boolean;
+  password?: string;
   avatar_url?: string | null;
   avatar_file_id?: string | null;
 }): Promise<ActionResult> {
@@ -196,6 +197,9 @@ export async function updateTeacherAction(payload: {
     role: parsed.data.role,
     is_active: parsed.data.is_active,
   };
+  if (parsed.data.password && parsed.data.password.length >= 6) {
+    updateData.password_hash = hashPassword(parsed.data.password);
+  }
   if (payload.avatar_url !== undefined) updateData.avatar_url = payload.avatar_url;
   if (payload.avatar_file_id !== undefined)
     updateData.avatar_file_id = payload.avatar_file_id;

@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { KeyRound, Loader2, Save } from "lucide-react";
+import { Eye, EyeOff, KeyRound, Loader2, Save } from "lucide-react";
 import type { School } from "@/types";
 import {
   changeOwnPasswordAction,
@@ -27,6 +27,7 @@ export function SettingsForm({ school }: { school: School }) {
   const [changingPass, setChangingPass] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showNewPass, setShowNewPass] = useState(true);
 
   const [name, setName] = useState(school.name);
   const [address, setAddress] = useState(school.address);
@@ -270,31 +271,51 @@ export function SettingsForm({ school }: { school: School }) {
           <label htmlFor="new-pass" className={labelClassName}>
             Password Baru (min. 6 karakter)
           </label>
-          <input
-            id="new-pass"
-            type="password"
-            required
-            minLength={6}
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="Masukkan password baru"
-            className={inputClassName}
-          />
+          <div className="relative">
+            <input
+              id="new-pass"
+              type={showNewPass ? "text" : "password"}
+              required
+              minLength={6}
+              autoComplete="off"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Masukkan password baru"
+              className={`${inputClassName} pr-11 font-mono`}
+            />
+            <button
+              type="button"
+              onClick={() => setShowNewPass((s) => !s)}
+              aria-label={
+                showNewPass ? "Sembunyikan password" : "Tampilkan password"
+              }
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 w-9 inline-flex items-center justify-center rounded-xl text-slate-500 hover:text-[#1D267D] hover:bg-[#EEF2FF] cursor-pointer"
+            >
+              {showNewPass ? (
+                <EyeOff className="h-4 w-4" />
+              ) : (
+                <Eye className="h-4 w-4" />
+              )}
+            </button>
+          </div>
         </div>
         <div>
           <label htmlFor="conf-pass" className={labelClassName}>
             Konfirmasi Password Baru
           </label>
-          <input
-            id="conf-pass"
-            type="password"
-            required
-            minLength={6}
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            placeholder="Ulangi password baru"
-            className={inputClassName}
-          />
+          <div className="relative">
+            <input
+              id="conf-pass"
+              type={showNewPass ? "text" : "password"}
+              required
+              minLength={6}
+              autoComplete="off"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Ulangi password baru"
+              className={`${inputClassName} pr-11 font-mono`}
+            />
+          </div>
         </div>
         <div className="sm:col-span-2">
           <Button type="submit" variant="outline" disabled={changingPass}>
