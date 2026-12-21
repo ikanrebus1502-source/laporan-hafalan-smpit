@@ -4,7 +4,12 @@ import { revalidatePath } from "next/cache";
 import { invalidateSchoolSettingsCache, requireAdmin } from "@/lib/auth/guards";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { generatePin, hashPin } from "@/lib/auth/parent-session";
-import { hashPassword, verifyPassword } from "@/lib/auth/staff-session";
+import {
+  attachSidToCredential,
+  getStaffSession,
+  hashPassword,
+  verifyPassword,
+} from "@/lib/auth/staff-session";
 import {
   certificateUpdateSchema,
   groupSchema,
@@ -198,7 +203,15 @@ export async function updateTeacherAction(payload: {
     is_active: parsed.data.is_active,
   };
   if (parsed.data.password && parsed.data.password.length >= 6) {
-    updateData.password_hash = hashPassword(parsed.data.password);
+    const newHash = hashPassword(parsed.data.password);
+    if (parsed.data.id === currentAdmin.id) {
+      const currentSess = await getStaffSession();
+      updateData.password_hash = currentSess?.sid
+        ? attachSidToCredential(newHash, currentSess.sid)
+        : newHash;
+    } else {
+      updateData.password_hash = newHash;
+    }
   }
   if (payload.avatar_url !== undefined) updateData.avatar_url = payload.avatar_url;
   if (payload.avatar_file_id !== undefined)
@@ -720,10 +733,16 @@ export async function changeOwnPasswordAction(payload: {
     };
   }
 
+  const currentSess = await getStaffSession();
+  const nextHash = hashPassword(next);
   const admin = createAdminSupabaseClient();
   const { error } = await admin
     .from("users")
-    .update({ password_hash: hashPassword(next) })
+    .update({
+      password_hash: currentSess?.sid
+        ? attachSidToCredential(nextHash, currentSess.sid)
+        : nextHash,
+    })
     .eq("id", staff.id);
 
   if (error) {

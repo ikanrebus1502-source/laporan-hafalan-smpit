@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import type { ParentSessionPayload } from "@/types";
+import { splitCredentialAndSid } from "./staff-session";
 
 export const PARENT_COOKIE_NAME = "aij_parent_session";
 const SESSION_DURATION_SECONDS = 60 * 60 * 24; // 24 jam (auto-expire aman)
@@ -36,7 +37,8 @@ export function hashPin(pin: string): string {
 }
 
 export function verifyPin(pin: string, storedHash: string): boolean {
-  const parts = storedHash.split(":");
+  const { baseHash } = splitCredentialAndSid(storedHash);
+  const parts = baseHash.split(":");
   if (parts.length !== 2) return false;
   const [salt, keyHex] = parts;
   if (!salt || !keyHex) return false;
@@ -46,10 +48,15 @@ export function verifyPin(pin: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(derived, storedBuf);
 }
 
-export function signParentSession(studentId: string, nis: string): string {
+export function signParentSession(
+  studentId: string,
+  nis: string,
+  sid: string
+): string {
   const payload: ParentSessionPayload = {
     studentId,
     nis,
+    sid,
     exp: Math.floor(Date.now() / 1000) + SESSION_DURATION_SECONDS,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
@@ -98,9 +105,10 @@ export function verifyParentToken(token: string): ParentSessionPayload | null {
 
 export async function setParentSessionCookie(
   studentId: string,
-  nis: string
+  nis: string,
+  sid: string
 ): Promise<void> {
-  const token = signParentSession(studentId, nis);
+  const token = signParentSession(studentId, nis, sid);
   const cookieStore = await cookies();
   cookieStore.set(PARENT_COOKIE_NAME, token, {
     httpOnly: true,

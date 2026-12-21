@@ -2,28 +2,54 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { getParentSession } from "@/lib/auth/parent-session";
-import { getStaffSession } from "@/lib/auth/staff-session";
+import {
+  extractSidFromCredential,
+  getStaffSession,
+} from "@/lib/auth/staff-session";
 import type { School, StaffUser, Student } from "@/types";
 
 export const getCurrentStaff = cache(async (): Promise<StaffUser | null> => {
   const session = await getStaffSession();
-  if (!session) return null;
+  if (!session || !session.sid) return null;
 
   const admin = createAdminSupabaseClient();
   const { data: profile } = await admin
     .from("users")
-    .select("id, name, username, role, is_active, avatar_url, avatar_file_id, created_at")
+    .select(
+      "id, name, username, password_hash, role, is_active, avatar_url, avatar_file_id, created_at"
+    )
     .eq("id", session.userId)
     .single();
 
   if (!profile || !profile.is_active) return null;
-  return profile as unknown as StaffUser;
+
+  // Verifikasi 1 Akun = 1 Perangkat: tolak jika sid sudah tergantikan oleh login di perangkat lain
+  const activeSid = extractSidFromCredential(
+    (profile as { password_hash?: string | null }).password_hash
+  );
+  if (!activeSid || activeSid !== session.sid) {
+    return null;
+  }
+
+  return {
+    id: String(profile.id),
+    name: String(profile.name),
+    username: String(profile.username),
+    role: profile.role === "admin" ? "admin" : "teacher",
+    is_active: Boolean(profile.is_active),
+    avatar_url: (profile.avatar_url as string | null) ?? null,
+    avatar_file_id: (profile.avatar_file_id as string | null) ?? null,
+    created_at: String(profile.created_at ?? ""),
+  };
 });
 
 export async function requireAdmin(): Promise<StaffUser> {
+  const session = await getStaffSession();
   const staff = await getCurrentStaff();
   if (!staff) {
-    redirect("/login?tab=staff");
+    redirect(
+      session ? "/login?tab=staff&reason=other_device" : "/login?tab=staff"
+    );
   }
   if (staff.role !== "admin") {
     redirect("/guru");
@@ -32,9 +58,12 @@ export async function requireAdmin(): Promise<StaffUser> {
 }
 
 export async function requireTeacher(): Promise<StaffUser> {
+  const session = await getStaffSession();
   const staff = await getCurrentStaff();
   if (!staff) {
-    redirect("/login?tab=staff");
+    redirect(
+      session ? "/login?tab=staff&reason=other_device" : "/login?tab=staff"
+    );
   }
   if (staff.role !== "teacher") {
     redirect("/admin");
@@ -43,9 +72,12 @@ export async function requireTeacher(): Promise<StaffUser> {
 }
 
 export async function requireStaff(): Promise<StaffUser> {
+  const session = await getStaffSession();
   const staff = await getCurrentStaff();
   if (!staff) {
-    redirect("/login?tab=staff");
+    redirect(
+      session ? "/login?tab=staff&reason=other_device" : "/login?tab=staff"
+    );
   }
   return staff;
 }
@@ -55,7 +87,7 @@ export async function requireParent(): Promise<{
   school: School;
 }> {
   const session = await getParentSession();
-  if (!session) {
+  if (!session || !session.sid) {
     redirect("/login?tab=wali");
   }
 
@@ -63,7 +95,7 @@ export async function requireParent(): Promise<{
   const { data: studentData } = await admin
     .from("students")
     .select(
-      "id, nis, full_name, gender, parent_name, group_id, status, photo_url, group:groups(id, name, academic_year, teacher_id, teacher:users(id, name))"
+      "id, nis, pin_hash, full_name, gender, parent_name, group_id, status, photo_url, group:groups(id, name, academic_year, teacher_id, teacher:users(id, name))"
     )
     .eq("id", session.studentId)
     .eq("nis", session.nis)
@@ -73,10 +105,19 @@ export async function requireParent(): Promise<{
     redirect("/login?tab=wali");
   }
 
+  const activeSid = extractSidFromCredential(
+    (studentData as { pin_hash?: string | null }).pin_hash
+  );
+  if (!activeSid || activeSid !== session.sid) {
+    redirect("/login?tab=wali&reason=other_device");
+  }
+
   const school = await getSchoolSettings();
+  const cleanStudent = { ...(studentData as Record<string, unknown>) };
+  delete cleanStudent.pin_hash;
 
   return {
-    student: studentData as unknown as Student,
+    student: cleanStudent as unknown as Student,
     school,
   };
 }

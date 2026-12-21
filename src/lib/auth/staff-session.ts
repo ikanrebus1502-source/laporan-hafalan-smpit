@@ -8,6 +8,7 @@ export interface StaffSessionPayload {
   userId: string;
   username: string;
   role: "admin" | "teacher";
+  sid?: string;
   exp: number;
 }
 
@@ -33,6 +34,33 @@ function getAesKey(): Buffer {
   return crypto.createHash("sha256").update(`aes:${getSecret()}`).digest();
 }
 
+/**
+ * Memisahkan hash/cipher kredensial dengan ID sesi aktif (`|sid=<uuid>`)
+ * untuk menegakkan kebijakan 1 Akun = 1 Perangkat tanpa migrasi skema kolom.
+ */
+export function splitCredentialAndSid(
+  stored: string | null | undefined
+): { baseHash: string; sid: string | null } {
+  if (!stored) return { baseHash: "", sid: null };
+  const idx = stored.lastIndexOf("|sid=");
+  if (idx === -1) return { baseHash: stored, sid: null };
+  return {
+    baseHash: stored.slice(0, idx),
+    sid: stored.slice(idx + 5) || null,
+  };
+}
+
+export function extractSidFromCredential(
+  stored: string | null | undefined
+): string | null {
+  return splitCredentialAndSid(stored).sid;
+}
+
+export function attachSidToCredential(baseOrStored: string, sid: string): string {
+  const { baseHash } = splitCredentialAndSid(baseOrStored);
+  return sid ? `${baseHash}|sid=${sid}` : baseHash;
+}
+
 export function hashPassword(password: string): string {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", getAesKey(), iv);
@@ -47,13 +75,14 @@ export function hashPassword(password: string): string {
 export function revealPasswordForAdmin(
   storedHash: string | null | undefined
 ): string | null {
-  if (!storedHash) return null;
-  if (storedHash.startsWith("plain:")) {
-    return storedHash.slice(6);
+  const { baseHash } = splitCredentialAndSid(storedHash);
+  if (!baseHash) return null;
+  if (baseHash.startsWith("plain:")) {
+    return baseHash.slice(6);
   }
-  if (storedHash.startsWith("enc:")) {
+  if (baseHash.startsWith("enc:")) {
     try {
-      const [, ivHex, tagHex, dataHex] = storedHash.split(":");
+      const [, ivHex, tagHex, dataHex] = baseHash.split(":");
       if (!ivHex || !tagHex || !dataHex) return null;
       const decipher = crypto.createDecipheriv(
         "aes-256-gcm",
@@ -74,16 +103,17 @@ export function revealPasswordForAdmin(
 }
 
 export function verifyPassword(password: string, storedHash: string): boolean {
-  if (!storedHash) return false;
-  if (storedHash.startsWith("plain:") || storedHash.startsWith("enc:")) {
-    const revealed = revealPasswordForAdmin(storedHash);
+  const { baseHash } = splitCredentialAndSid(storedHash);
+  if (!baseHash) return false;
+  if (baseHash.startsWith("plain:") || baseHash.startsWith("enc:")) {
+    const revealed = revealPasswordForAdmin(baseHash);
     if (revealed === null) return false;
     const a = Buffer.from(password, "utf8");
     const b = Buffer.from(revealed, "utf8");
     if (a.length !== b.length) return false;
     return crypto.timingSafeEqual(a, b);
   }
-  const parts = storedHash.split(":");
+  const parts = baseHash.split(":");
   if (parts.length !== 2) return false;
   const [salt, keyHex] = parts;
   if (!salt || !keyHex) return false;
@@ -96,12 +126,14 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 export function signStaffSession(
   userId: string,
   username: string,
-  role: "admin" | "teacher"
+  role: "admin" | "teacher",
+  sid: string
 ): string {
   const payload: StaffSessionPayload = {
     userId,
     username,
     role,
+    sid,
     exp: Math.floor(Date.now() / 1000) + SESSION_DURATION_SECONDS,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
@@ -152,9 +184,10 @@ export function verifyStaffToken(token: string): StaffSessionPayload | null {
 export async function setStaffSessionCookie(
   userId: string,
   username: string,
-  role: "admin" | "teacher"
+  role: "admin" | "teacher",
+  sid: string
 ): Promise<void> {
-  const token = signStaffSession(userId, username, role);
+  const token = signStaffSession(userId, username, role, sid);
   const cookieStore = await cookies();
   cookieStore.set(STAFF_COOKIE_NAME, token, {
     httpOnly: true,

@@ -2,10 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { staffLoginSchema } from "@/lib/validators";
 import {
+  attachSidToCredential,
   hashPassword,
   setStaffSessionCookie,
+  splitCredentialAndSid,
   verifyPassword,
 } from "@/lib/auth/staff-session";
+import { clearParentSessionCookie } from "@/lib/auth/parent-session";
 import {
   checkLoginRateLimit,
   clearFailedLogin,
@@ -97,18 +100,23 @@ export async function POST(request: NextRequest) {
 
     clearFailedLogin(rateKey);
 
-    // Auto-migrasi akun lama (hash 1-arah) ke format terenkripsi AES-256-GCM agar bisa dilihat Admin
-    if (
-      !matched.password_hash.startsWith("enc:") &&
-      !matched.password_hash.startsWith("plain:")
-    ) {
-      await admin
-        .from("users")
-        .update({ password_hash: hashPassword(parsed.data.password) })
-        .eq("id", matched.id);
-    }
+    // 1 Akun = 1 Perangkat: buat ID sesi unik baru (otomatis menggugurkan sesi di perangkat lain)
+    const sid = crypto.randomUUID();
+    const { baseHash } = splitCredentialAndSid(matched.password_hash);
+    const normalizedBase = baseHash.startsWith("enc:")
+      ? baseHash
+      : hashPassword(parsed.data.password);
 
-    await setStaffSessionCookie(matched.id, matched.username, matched.role);
+    await admin
+      .from("users")
+      .update({
+        password_hash: attachSidToCredential(normalizedBase, sid),
+      })
+      .eq("id", matched.id);
+
+    // 1 Perangkat = 1 Akun: bersihkan sesi Orang Tua jika ada di browser ini
+    await clearParentSessionCookie();
+    await setStaffSessionCookie(matched.id, matched.username, matched.role, sid);
 
     return NextResponse.json({
       success: true,

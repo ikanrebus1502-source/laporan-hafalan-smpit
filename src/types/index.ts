@@ -119,6 +119,7 @@ export interface Certificate {
 export interface ParentSessionPayload {
   studentId: string;
   nis: string;
+  sid?: string;
   exp: number;
 }
 

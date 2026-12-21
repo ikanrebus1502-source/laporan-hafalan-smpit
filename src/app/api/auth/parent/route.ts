@@ -7,6 +7,10 @@ import {
   verifyPin,
 } from "@/lib/auth/parent-session";
 import {
+  attachSidToCredential,
+  clearStaffSessionCookie,
+} from "@/lib/auth/staff-session";
+import {
   checkLoginRateLimit,
   clearFailedLogin,
   recordFailedLogin,
@@ -85,7 +89,23 @@ export async function POST(request: NextRequest) {
     }
 
     clearFailedLogin(rateKey);
-    await setParentSessionCookie(student.id as string, student.nis as string);
+
+    // 1 Akun = 1 Perangkat: simpan sid baru pada siswa agar perangkat lama otomatis logout
+    const sid = crypto.randomUUID();
+    await admin
+      .from("students")
+      .update({
+        pin_hash: attachSidToCredential(String(student.pin_hash), sid),
+      })
+      .eq("id", student.id as string);
+
+    // 1 Perangkat = 1 Akun: bersihkan sesi Guru/Admin jika ada di browser ini
+    await clearStaffSessionCookie();
+    await setParentSessionCookie(
+      student.id as string,
+      student.nis as string,
+      sid
+    );
 
     return NextResponse.json({
       success: true,

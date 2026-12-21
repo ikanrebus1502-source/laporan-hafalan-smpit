@@ -336,7 +336,7 @@ export function LoginClient({
             </p>
           </div>
 
-          {/* Pesan Keamanan saat link disalin ke tab baru */}
+          {/* Pesan Keamanan saat link disalin ke tab baru atau login di perangkat lain */}
           {!error && reasonParam === "new_tab" ? (
             <div
               role="status"
@@ -344,6 +344,15 @@ export function LoginClient({
             >
               Demi keamanan data, membuka tautan di tab baru mewajibkan login
               ulang.
+            </div>
+          ) : null}
+          {!error && reasonParam === "other_device" ? (
+            <div
+              role="alert"
+              className="mb-3.5 rounded-2xl bg-red-500/20 border border-red-300/40 px-3.5 py-2.5 text-xs font-medium text-red-100 leading-relaxed"
+            >
+              Sesi berakhir karena akun ini sedang login di perangkat lain
+              (kebijakan 1 Akun = 1 Perangkat).
             </div>
           ) : null}
 

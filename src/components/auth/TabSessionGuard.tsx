@@ -24,10 +24,10 @@ export function clearTabAuthRole() {
 }
 
 /**
- * Per-Tab Session Guard:
- * Cookie sesi HTTP dibagikan antar-tab di browser yang sama, sedangkan sessionStorage
- * terisolasi ketat per tab. Guard ini memastikan link privat (/admin, /guru, /wali)
- * yang disalin lalu ditempel di tab baru akan langsung diblokir dan diminta login ulang.
+ * Per-Tab & Single-Device Session Guard:
+ * 1) Menolak link privat yang disalin lalu dibuka di tab baru (sessionStorage per tab).
+ * 2) Memantau sesi aktif (1 Akun = 1 Perangkat): jika akun yang sama login di HP/laptop lain,
+ *    perangkat lama otomatis dikeluarkan ke /login dalam beberapa detik.
  */
 export function TabSessionGuard({
   expectedRole,
@@ -46,13 +46,57 @@ export function TabSessionGuard({
       tabRole = null;
     }
 
-    if (tabRole === expectedRole) {
-      setAuthorized(true);
+    const tabParam = expectedRole === "parent" ? "wali" : "staff";
+
+    if (tabRole !== expectedRole) {
+      window.location.replace(`/login?tab=${tabParam}&reason=new_tab`);
       return;
     }
 
-    const tabParam = expectedRole === "parent" ? "wali" : "staff";
-    window.location.replace(`/login?tab=${tabParam}&reason=new_tab`);
+    setAuthorized(true);
+
+    let cancelled = false;
+    const roleQuery = expectedRole === "parent" ? "parent" : "staff";
+
+    async function verifySingleDeviceSession() {
+      if (cancelled || document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch(`/api/auth/session?role=${roleQuery}`, {
+          method: "GET",
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          active: boolean;
+          reason?: string;
+        };
+        if (!cancelled && !json.active) {
+          clearTabAuthRole();
+          window.location.replace(
+            `/login?tab=${tabParam}&reason=${json.reason === "other_device" ? "other_device" : "expired"}`
+          );
+        }
+      } catch {
+        // Abaikan gangguan jaringan sementara
+      }
+    }
+
+    const intervalId = window.setInterval(verifySingleDeviceSession, 15_000);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        void verifySingleDeviceSession();
+      }
+    };
+
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+    };
   }, [expectedRole]);
 
   if (!authorized) {
