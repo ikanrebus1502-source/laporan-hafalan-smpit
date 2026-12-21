@@ -18,6 +18,7 @@ import {
   HafidzMascot,
   type MascotMood,
 } from "@/components/ui/HafidzMascot";
+import { setTabAuthRole } from "@/components/auth/TabSessionGuard";
 
 export function LoginClient({
   schoolName,
@@ -35,6 +36,7 @@ export function LoginClient({
   const { showAuthLoader, hideAuthLoader } = useUiFeedback();
 
   const tabParam = searchParams.get("tab");
+  const reasonParam = searchParams.get("reason");
   const [activeTab, setActiveTab] = useState<"wali" | "staff">(
     tabParam === "staff" ? "staff" : "wali"
   );
@@ -95,6 +97,7 @@ export function LoginClient({
         setError(json.message);
         return;
       }
+      setTabAuthRole("parent");
       router.push("/wali");
       router.refresh();
     } catch {
@@ -126,7 +129,9 @@ export function LoginClient({
         setError(json.message ?? "Username atau password salah.");
         return;
       }
-      router.push(json.redirectTo ?? "/admin");
+      const target = json.redirectTo ?? "/admin";
+      setTabAuthRole(target.startsWith("/guru") ? "teacher" : "admin");
+      router.push(target);
       router.refresh();
     } catch {
       hideAuthLoader();
@@ -330,6 +335,17 @@ export function LoginClient({
                 : "Masuk menggunakan username & password"}
             </p>
           </div>
+
+          {/* Pesan Keamanan saat link disalin ke tab baru */}
+          {!error && reasonParam === "new_tab" ? (
+            <div
+              role="status"
+              className="mb-3.5 rounded-2xl bg-amber-400/15 border border-amber-300/35 px-3.5 py-2.5 text-xs font-medium text-amber-100 leading-relaxed"
+            >
+              Demi keamanan data, membuka tautan di tab baru mewajibkan login
+              ulang.
+            </div>
+          ) : null}
 
           {/* Pesan Error */}
           {error ? (

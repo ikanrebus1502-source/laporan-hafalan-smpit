@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUiFeedback } from "@/components/providers/UiFeedbackProvider";
+import { clearTabAuthRole } from "@/components/auth/TabSessionGuard";
 import { BackgroundPrefetcher } from "@/components/providers/BackgroundPrefetcher";
 
 interface MobileShellProps {
@@ -80,6 +81,7 @@ export function MobileShell({
 
   async function handleLogout() {
     showAuthLoader("Mengakhiri sesi...", logoUrl);
+    clearTabAuthRole();
     try {
       if (role === "parent") {
         await fetch("/api/auth/parent", { method: "DELETE" });

@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUiFeedback } from "@/components/providers/UiFeedbackProvider";
+import { clearTabAuthRole } from "@/components/auth/TabSessionGuard";
 import { BackgroundPrefetcher } from "@/components/providers/BackgroundPrefetcher";
 
 interface AdminShellProps {
@@ -74,6 +75,7 @@ export function AdminShell({
 
   async function handleLogout() {
     showAuthLoader("Mengakhiri sesi Admin...", logoUrl);
+    clearTabAuthRole();
     try {
       await fetch("/api/auth/logout", { method: "POST" });
       router.push("/login");

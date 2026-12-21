@@ -1,20 +1,9 @@
 import { redirect } from "next/navigation";
-import { getStaffSession } from "@/lib/auth/staff-session";
-import { getParentSession } from "@/lib/auth/parent-session";
 
 /**
- * Redirect instan (< 20ms) murni berdasarkan verifikasi HMAC cookie tanpa query DB.
+ * Selalu arahkan root URL ke halaman /login agar menyalin link utama
+ * di tab baru tidak langsung membuka dashboard tanpa verifikasi tab.
  */
-export default async function HomePage() {
-  const staff = await getStaffSession();
-  if (staff) {
-    redirect(staff.role === "admin" ? "/admin" : "/guru");
-  }
-
-  const parent = await getParentSession();
-  if (parent) {
-    redirect("/wali");
-  }
-
+export default function HomePage() {
   redirect("/login");
 }
