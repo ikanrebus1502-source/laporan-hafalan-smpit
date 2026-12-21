@@ -7,7 +7,7 @@ import { TeachersClient } from "./TeachersClient";
 import { AdminPageBanner } from "@/components/layout/AdminPageBanner";
 
 export default async function AdminTeachersPage() {
-  await requireAdmin();
+  const currentAdmin = await requireAdmin();
   const admin = createAdminSupabaseClient();
   const { data } = await admin
     .from("users")
@@ -40,7 +40,10 @@ export default async function AdminTeachersPage() {
         description="Kelola akun Guru Tahfidz dan Admin beserta password login, foto profil, serta status aktif pengajar."
         badge={`${teachers.length} Akun`}
       />
-      <TeachersClient initialTeachers={teachers} />
+      <TeachersClient
+        initialTeachers={teachers}
+        currentAdminId={currentAdmin.id}
+      />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { staffLoginSchema } from "@/lib/validators";
 import {
+  hashPassword,
   setStaffSessionCookie,
   verifyPassword,
 } from "@/lib/auth/staff-session";
@@ -95,6 +96,18 @@ export async function POST(request: NextRequest) {
     }
 
     clearFailedLogin(rateKey);
+
+    // Auto-migrasi akun lama (hash 1-arah) ke format terenkripsi AES-256-GCM agar bisa dilihat Admin
+    if (
+      !matched.password_hash.startsWith("enc:") &&
+      !matched.password_hash.startsWith("plain:")
+    ) {
+      await admin
+        .from("users")
+        .update({ password_hash: hashPassword(parsed.data.password) })
+        .eq("id", matched.id);
+    }
+
     await setStaffSessionCookie(matched.id, matched.username, matched.role);
 
     return NextResponse.json({

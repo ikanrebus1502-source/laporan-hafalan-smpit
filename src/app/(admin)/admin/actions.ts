@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { invalidateSchoolSettingsCache, requireAdmin } from "@/lib/auth/guards";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { generatePin, hashPin } from "@/lib/auth/parent-session";
-import { hashPassword } from "@/lib/auth/staff-session";
+import { hashPassword, verifyPassword } from "@/lib/auth/staff-session";
 import {
   certificateUpdateSchema,
   groupSchema,
@@ -216,6 +216,71 @@ export async function updateTeacherAction(payload: {
   revalidatePath("/admin/guru");
   revalidatePath("/admin/kelompok");
   return { success: true, message: "Data Guru Tahfidz berhasil diperbarui." };
+}
+
+export async function deleteTeacherAction(payload: {
+  id: string;
+  adminPassword: string;
+}): Promise<ActionResult> {
+  const currentAdmin = await requireAdmin();
+
+  const targetId = (payload.id ?? "").trim();
+  const adminPassword = payload.adminPassword ?? "";
+
+  if (!targetId) {
+    return { success: false, message: "ID akun yang akan dihapus tidak valid." };
+  }
+  if (!adminPassword.trim()) {
+    return {
+      success: false,
+      message: "Masukkan sandi Admin terlebih dahulu untuk konfirmasi hapus.",
+    };
+  }
+  if (targetId === currentAdmin.id) {
+    return {
+      success: false,
+      message: "Anda tidak dapat menghapus akun Admin yang sedang digunakan.",
+    };
+  }
+
+  const admin = createAdminSupabaseClient();
+
+  // Verifikasi sandi Admin yang sedang login
+  const { data: adminRow } = await admin
+    .from("users")
+    .select("id, password_hash")
+    .eq("id", currentAdmin.id)
+    .single();
+
+  const storedHash = (adminRow as { password_hash?: string | null } | null)
+    ?.password_hash;
+  if (!storedHash || !verifyPassword(adminPassword, storedHash)) {
+    return {
+      success: false,
+      message: "Sandi Admin salah! Penghapusan akun dibatalkan.",
+    };
+  }
+
+  // Lepaskan relasi pengajar dari kelompok agar data kelas & siswa tetap aman
+  await admin
+    .from("groups")
+    .update({ teacher_id: null })
+    .eq("teacher_id", targetId);
+
+  const { error } = await admin.from("users").delete().eq("id", targetId);
+  if (error) {
+    return {
+      success: false,
+      message: `Gagal menghapus akun guru: ${error.message}`,
+    };
+  }
+
+  revalidatePath("/admin/guru");
+  revalidatePath("/admin/kelompok");
+  return {
+    success: true,
+    message: "Akun Guru Tahfidz berhasil dihapus permanen.",
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,20 +1,30 @@
 "use client";
 
-import React, { startTransition, useEffect, useState } from "react";
+import React, {
+  startTransition,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Copy,
   Eye,
   EyeOff,
+  KeyRound,
   Loader2,
   Pencil,
   Plus,
+  Trash2,
   UserCheck,
   UserX,
+  X,
 } from "lucide-react";
 import type { StaffUser } from "@/types";
 import {
   createTeacherAction,
+  deleteTeacherAction,
   updateTeacherAction,
 } from "@/app/(admin)/admin/actions";
 import {
@@ -33,11 +43,14 @@ import { useUiFeedback } from "@/components/providers/UiFeedbackProvider";
 
 export function TeachersClient({
   initialTeachers,
+  currentAdminId,
 }: {
   initialTeachers: StaffUser[];
+  currentAdminId: string;
 }) {
   const router = useRouter();
   const { startProgress, doneProgress, showToast } = useUiFeedback();
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
   const [teachers, setTeachers] = useState<StaffUser[]>(initialTeachers);
   useEffect(() => {
@@ -51,7 +64,6 @@ export function TeachersClient({
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  // Default TERLIHAT (true) sesuai permintaan user + tombol mata untuk sembunyikan/tampilkan
   const [showFormPassword, setShowFormPassword] = useState(true);
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
 
@@ -61,6 +73,13 @@ export function TeachersClient({
     url: null,
     fileId: null,
   });
+
+  // State Modal Konfirmasi Hapus pakai Sandi Admin
+  const [deleteTarget, setDeleteTarget] = useState<StaffUser | null>(null);
+  const [adminConfirmPass, setAdminConfirmPass] = useState("");
+  const [showAdminConfirmPass, setShowAdminConfirmPass] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   function resetForm() {
     setEditId(null);
@@ -73,7 +92,7 @@ export function TeachersClient({
     setAvatar({ url: null, fileId: null });
   }
 
-  function startEdit(u: StaffUser) {
+  function startEdit(u: StaffUser, focusPassword = false) {
     setEditId(u.id);
     setName(u.name);
     setUsername(u.username);
@@ -83,6 +102,61 @@ export function TeachersClient({
     setIsActive(u.is_active);
     setAvatar({ url: u.avatar_url ?? null, fileId: u.avatar_file_id ?? null });
     window.scrollTo({ top: 0, behavior: "smooth" });
+    if (focusPassword) {
+      setTimeout(() => {
+        passwordInputRef.current?.focus();
+      }, 250);
+    }
+  }
+
+  function openDeleteModal(u: StaffUser) {
+    setDeleteTarget(u);
+    setAdminConfirmPass("");
+    setShowAdminConfirmPass(false);
+    setDeleteError(null);
+  }
+
+  function closeDeleteModal() {
+    if (deleting) return;
+    setDeleteTarget(null);
+    setAdminConfirmPass("");
+    setDeleteError(null);
+  }
+
+  async function handleConfirmDelete(e: React.FormEvent) {
+    e.preventDefault();
+    if (!deleteTarget) return;
+
+    setDeleting(true);
+    setDeleteError(null);
+    startProgress();
+
+    try {
+      const res = await deleteTeacherAction({
+        id: deleteTarget.id,
+        adminPassword: adminConfirmPass,
+      });
+
+      if (!res.success) {
+        setDeleteError(res.message);
+        showToast("error", res.message);
+      } else {
+        const deletedId = deleteTarget.id;
+        setTeachers((curr) => curr.filter((t) => t.id !== deletedId));
+        if (editId === deletedId) resetForm();
+        setDeleteTarget(null);
+        setAdminConfirmPass("");
+        showToast("success", res.message);
+        startTransition(() => {
+          router.refresh();
+        });
+      }
+    } catch {
+      setDeleteError("Terjadi kesalahan saat menghapus akun.");
+    } finally {
+      setDeleting(false);
+      doneProgress();
+    }
   }
 
   function toggleRowPassword(id: string) {
@@ -260,6 +334,7 @@ export function TeachersClient({
             </label>
             <div className="relative">
               <input
+                ref={passwordInputRef}
                 id="t-pass"
                 name="teacher_password_custom"
                 type={showFormPassword ? "text" : "password"}
@@ -268,7 +343,7 @@ export function TeachersClient({
                 autoComplete="off"
                 placeholder={
                   editId
-                    ? "Isi min. 6 karakter untuk set/ubah"
+                    ? "Ketik password baru (min. 6 karakter)"
                     : "Minimal 6 karakter"
                 }
                 value={password}
@@ -351,6 +426,7 @@ export function TeachersClient({
           <div className="md:hidden space-y-3">
             {teachers.map((u) => {
               const shown = isRowRevealed(u.id);
+              const isSelf = u.id === currentAdminId;
               return (
                 <Card key={u.id} className="space-y-3">
                   <div className="flex items-center gap-3">
@@ -389,10 +465,11 @@ export function TeachersClient({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => startEdit(u)}
-                          className="text-xs font-semibold text-amber-700 underline cursor-pointer"
+                          onClick={() => startEdit(u, true)}
+                          className="inline-flex items-center gap-1 mt-0.5 text-xs font-semibold text-[#1D267D] hover:underline cursor-pointer"
                         >
-                          Klik Ubah untuk set & lihat PW
+                          <KeyRound className="h-3.5 w-3.5 text-amber-600" />
+                          Buat PW Baru (Akun Lama)
                         </button>
                       )}
                     </div>
@@ -434,7 +511,7 @@ export function TeachersClient({
                       {u.is_active ? "Aktif" : "Nonaktif"}
                     </Badge>
                   </div>
-                  <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="grid grid-cols-3 gap-2 pt-1">
                     <Button
                       type="button"
                       variant="outline"
@@ -448,21 +525,32 @@ export function TeachersClient({
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={busyId === u.id}
+                      disabled={busyId === u.id || isSelf}
                       onClick={() => handleToggleActive(u)}
                     >
                       {busyId === u.id ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
                       ) : u.is_active ? (
-                        <UserX className="h-4 w-4 text-red-600" />
+                        <UserX className="h-4 w-4 text-amber-600" />
                       ) : (
                         <UserCheck className="h-4 w-4 text-emerald-700" />
                       )}
-                      {busyId === u.id
-                        ? "Memproses..."
-                        : u.is_active
-                          ? "Nonaktifkan"
-                          : "Aktifkan"}
+                      {u.is_active ? "Nonaktif" : "Aktifkan"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="sm"
+                      disabled={isSelf}
+                      title={
+                        isSelf
+                          ? "Akun Admin yang sedang dipakai tidak dapat dihapus"
+                          : "Hapus akun Guru (wajib sandi Admin)"
+                      }
+                      onClick={() => openDeleteModal(u)}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      Hapus
                     </Button>
                   </div>
                 </Card>
@@ -487,6 +575,7 @@ export function TeachersClient({
                 <tbody className="divide-y divide-slate-100">
                   {teachers.map((u) => {
                     const shown = isRowRevealed(u.id);
+                    const isSelf = u.id === currentAdminId;
                     return (
                       <tr
                         key={u.id}
@@ -546,10 +635,12 @@ export function TeachersClient({
                           ) : (
                             <button
                               type="button"
-                              onClick={() => startEdit(u)}
-                              className="text-xs font-semibold text-amber-700 hover:text-amber-800 underline cursor-pointer"
+                              onClick={() => startEdit(u, true)}
+                              title="Akun ini dibuat sebelum fitur lihat password aktif. Klik untuk mengisi password baru agar langsung terlihat di sini."
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800 transition-colors cursor-pointer"
                             >
-                              Set via Ubah
+                              <KeyRound className="h-3.5 w-3.5" />
+                              Ketik PW Baru
                             </button>
                           )}
                         </td>
@@ -564,7 +655,7 @@ export function TeachersClient({
                           </Badge>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <div className="inline-flex gap-2">
+                          <div className="inline-flex items-center gap-2">
                             <Button
                               type="button"
                               variant="outline"
@@ -578,13 +669,13 @@ export function TeachersClient({
                               type="button"
                               variant="outline"
                               size="sm"
-                              disabled={busyId === u.id}
+                              disabled={busyId === u.id || isSelf}
                               onClick={() => handleToggleActive(u)}
                             >
                               {busyId === u.id ? (
                                 <Loader2 className="h-4 w-4 animate-spin" />
                               ) : u.is_active ? (
-                                <UserX className="h-4 w-4 text-red-600" />
+                                <UserX className="h-4 w-4 text-amber-600" />
                               ) : (
                                 <UserCheck className="h-4 w-4 text-emerald-700" />
                               )}
@@ -593,6 +684,21 @@ export function TeachersClient({
                                 : u.is_active
                                   ? "Nonaktifkan"
                                   : "Aktifkan"}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="danger"
+                              size="sm"
+                              disabled={isSelf}
+                              title={
+                                isSelf
+                                  ? "Akun Admin yang sedang dipakai tidak dapat dihapus"
+                                  : "Hapus akun Guru (wajib sandi Admin)"
+                              }
+                              onClick={() => openDeleteModal(u)}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              Hapus
                             </Button>
                           </div>
                         </td>
@@ -605,6 +711,119 @@ export function TeachersClient({
           </Card>
         </>
       )}
+
+      {/* Modal Konfirmasi Hapus Guru dengan Verifikasi Sandi Admin */}
+      {deleteTarget ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-teacher-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-white border border-[#DCE3F2] shadow-2xl p-6 animate-modal-enter">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="h-11 w-11 rounded-2xl bg-red-50 border border-red-100 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="h-5 w-5 text-red-600" />
+                </div>
+                <div>
+                  <h3
+                    id="delete-teacher-title"
+                    className="text-base font-bold text-slate-900"
+                  >
+                    Hapus Akun Pengajar?
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Konfirmasi keamanan dengan sandi Admin
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeDeleteModal}
+                disabled={deleting}
+                aria-label="Tutup modal"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-2xl bg-red-50/70 border border-red-100 px-4 py-3 text-xs text-slate-700 leading-relaxed">
+              Anda akan menghapus permanen akun{" "}
+              <strong className="font-bold text-slate-900">
+                {deleteTarget.name}
+              </strong>{" "}
+              (<span className="font-mono">@{deleteTarget.username}</span>).
+              Data siswa &amp; riwayat setoran tetap aman tersimpan.
+            </div>
+
+            <form onSubmit={handleConfirmDelete} className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="admin-confirm-pass" className={labelClassName}>
+                  Masukkan Sandi Admin Anda
+                </label>
+                <div className="relative">
+                  <input
+                    id="admin-confirm-pass"
+                    type={showAdminConfirmPass ? "text" : "password"}
+                    required
+                    autoFocus
+                    autoComplete="off"
+                    placeholder="Ketik sandi Admin untuk konfirmasi..."
+                    value={adminConfirmPass}
+                    onChange={(e) => {
+                      setAdminConfirmPass(e.target.value);
+                      if (deleteError) setDeleteError(null);
+                    }}
+                    className={`${inputClassName} pr-11`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminConfirmPass((s) => !s)}
+                    aria-label={
+                      showAdminConfirmPass
+                        ? "Sembunyikan sandi"
+                        : "Tampilkan sandi"
+                    }
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 w-9 inline-flex items-center justify-center rounded-xl text-slate-500 hover:text-[#1D267D] hover:bg-[#EEF2FF] cursor-pointer"
+                  >
+                    {showAdminConfirmPass ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+                {deleteError ? (
+                  <p className="mt-1.5 text-xs font-semibold text-red-600">
+                    {deleteError}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={closeDeleteModal}
+                  disabled={deleting}
+                >
+                  Batal
+                </Button>
+                <Button type="submit" variant="danger" disabled={deleting}>
+                  {deleting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
+                  {deleting ? "Menghapus..." : "Konfirmasi Hapus"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
