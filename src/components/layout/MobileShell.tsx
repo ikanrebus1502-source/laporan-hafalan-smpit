@@ -28,8 +28,9 @@ interface MobileShellProps {
 
 const teacherNav = [
   { href: "/guru", label: "Beranda", icon: Home, exact: true },
-  { href: "/guru/kelompok", label: "Kelompok", icon: Users },
+  { href: "/guru/absensi", label: "Absensi", icon: CalendarCheck },
   { href: "/guru/input", label: "Input", icon: PlusCircle },
+  { href: "/guru/kelompok", label: "Kelompok", icon: Users },
   { href: "/guru/sertifikat", label: "Sertifikat", icon: Award },
 ];
 
@@ -42,6 +43,7 @@ const parentNav = [
 
 const teacherRoutes = [
   "/guru",
+  "/guru/absensi",
   "/guru/kelompok",
   "/guru/input",
   "/guru/riwayat",

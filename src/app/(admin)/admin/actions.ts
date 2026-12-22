@@ -385,6 +385,25 @@ export async function createStudentAction(payload: {
   const pinHash = hashPin(plainPin);
 
   const admin = createAdminSupabaseClient();
+
+  // Validasi anti-NIS kembar (wajib unik untuk login Portal Orang Tua)
+  const { data: existingStudents } = await admin
+    .from("students")
+    .select("id, nis, full_name");
+  const duplicateNis = (
+    (existingStudents ?? []) as { id: string; nis: string; full_name: string }[]
+  ).find(
+    (s) =>
+      String(s.nis || "").trim().toLowerCase() ===
+      parsed.data.nis.trim().toLowerCase()
+  );
+  if (duplicateNis) {
+    return {
+      success: false,
+      message: `NIS "${parsed.data.nis}" sudah dipakai oleh siswa ${duplicateNis.full_name}. Gunakan NIS yang berbeda.`,
+    };
+  }
+
   const { error } = await admin.from("students").insert({
     nis: parsed.data.nis,
     pin_hash: pinHash,
@@ -437,6 +456,26 @@ export async function updateStudentAction(payload: {
   }
 
   const admin = createAdminSupabaseClient();
+
+  // Validasi anti-NIS kembar saat ubah data siswa
+  const { data: existingStudents } = await admin
+    .from("students")
+    .select("id, nis, full_name");
+  const duplicateNis = (
+    (existingStudents ?? []) as { id: string; nis: string; full_name: string }[]
+  ).find(
+    (s) =>
+      s.id !== parsed.data.id &&
+      String(s.nis || "").trim().toLowerCase() ===
+        parsed.data.nis.trim().toLowerCase()
+  );
+  if (duplicateNis) {
+    return {
+      success: false,
+      message: `NIS "${parsed.data.nis}" sudah digunakan oleh siswa ${duplicateNis.full_name}. Gunakan NIS yang berbeda.`,
+    };
+  }
+
   const { error } = await admin
     .from("students")
     .update({
